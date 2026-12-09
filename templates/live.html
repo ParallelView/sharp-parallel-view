@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Live Stereo · SHARP</title>
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+        body { background: #0a0a0a; color: #e0e0e0; margin: 0; }
+        main { max-width: 1440px; margin: auto; padding: 16px 20px; }
+        header, .controls, .settings { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+        header { justify-content: space-between; }
+        a { color: #8cc0ff; }
+        h1 { font-size: 1.45rem; margin: 8px 0; }
+        .controls, .settings { margin-block: 12px; }
+        .settings { gap: 14px 24px; }
+        label { display: inline-flex; align-items: center; gap: 8px; }
+        button, select { font: inherit; background: #191c20; border: 1px solid #3a4048;
+                         color: #f2f5fa; border-radius: 6px; padding: 7px 10px; }
+        button { cursor: pointer; }
+        button:disabled { opacity: .45; cursor: default; }
+        #startScreen { background: #234572; border-color: #577fba; }
+        #stage { position: relative; background: #000; border: 1px solid #24282e; border-radius: 8px;
+                 min-height: 180px; height: min(70vh, 850px); display: grid; place-items: center; overflow: hidden; }
+        #stage:fullscreen { border: none; height: 100%; }
+        #stereoCanvas { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+        #captureSource { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+        #liveStatus { margin: 10px 0; min-height: 1.5em; color: #c0c7d0; }
+    </style>
+    <script src="/static/live.js" defer></script>
+</head>
+<body>
+    <main>
+        <header>
+            <h1>SHARP Live Stereo</h1>
+            <a href="/">Photo and video conversion</a>
+        </header>
+        <div class="controls">
+            <button type="button" id="startScreen">Share screen or window</button>
+            <button type="button" id="startCamera">Use camera</button>
+            <button type="button" id="stopLive" disabled>Stop</button>
+            <button type="button" id="popOut" hidden disabled>Float preview</button>
+            <button type="button" id="fullScreen" disabled>Fullscreen</button>
+        </div>
+        <div class="settings">
+            <label>Prediction
+                <select id="livePrediction">
+                    <option value="draft">Draft (384 px)</option>
+                    <option value="compact" selected>Compact (768 px)</option>
+                    <option value="fewer_tiles">Fewer tiles</option>
+                    <option value="mixed">Mixed precision (BF16)</option>
+                    <option value="standard">Standard</option>
+                </select>
+            </label>
+            <label>View size
+                <select id="liveSize">
+                    <option value="480">480 px</option>
+                    <option value="640" selected>640 px</option>
+                    <option value="960">960 px</option>
+                    <option value="1280">1280 px</option>
+                </select>
+            </label>
+            <label>FPS limit
+                <select id="liveFps">
+                    <option value="6">6</option>
+                    <option value="12" selected>12</option>
+                    <option value="20">20</option>
+                    <option value="30">30</option>
+                </select>
+            </label>
+            <label>Preview quality
+                <select id="liveQuality">
+                    <option value="balanced" selected>Balanced</option>
+                    <option value="detail">Fine detail</option>
+                </select>
+            </label>
+            <label>Crop
+                <select id="liveCrop">
+                    <option value="original">Original</option>
+                    <option value="square">Square (1:1)</option>
+                </select>
+            </label>
+            <label>Rotate
+                <select id="liveRotation">
+                    <option value="0">None</option>
+                    <option value="90">90° clockwise</option>
+                    <option value="-90">90° counterclockwise</option>
+                    <option value="180">180°</option>
+                </select>
+            </label>
+            <label for="liveDepth">Stereo depth
+                <input id="liveDepth" type="range" min="0" max="800" step="5" value="200" aria-valuetext="200%">
+                <output id="liveDepthValue" for="liveDepth">200%</output>
+            </label>
+        </div>
+        <video id="captureSource" muted playsinline aria-hidden="true" tabindex="-1"></video>
+        <div id="stage">
+            <canvas id="stereoCanvas" width="640" height="180" aria-label="Live left-eye and right-eye views"></canvas>
+            <span id="liveFpsCounter" style="position:absolute;top:10px;left:10px;pointer-events:none;
+                       padding:4px 8px;border-radius:4px;background:#14181ce8;color:#fff;
+                       font:600 13px system-ui;font-variant-numeric:tabular-nums">0.0 FPS</span>
+        </div>
+        <p id="liveStatus" role="status">Choose a window, screen, or camera to start.</p>
+    </main>
+</body>
+</html>

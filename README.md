@@ -1,15 +1,13 @@
 [English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
 
-# 🎯 SHARP - Monocular View Synthesis
+# sharp-parallel-view
 
-[![Docker](https://img.shields.io/badge/Docker-neosun%2Fsharp-blue?logo=docker)](https://hub.docker.com/r/neosun/sharp)
-[![Version](https://img.shields.io/badge/version-v1.0.0-green)](https://github.com/neosun100/sharp/releases)
-[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](LICENSE)
-[![arXiv](https://img.shields.io/badge/arXiv-2512.10685-b31b1b.svg)](https://arxiv.org/abs/2512.10685)
+This fork adds side-by-side stereo photos, video, GIFs, and live camera and
+screen preview to Apple SHARP and the neosun100 web application.
 
-> Generate interactive 3D scenes from a single image in less than a second.
-
-![Demo](assets/demo.gif)
+The [source license](LICENSE), [model license](LICENSE_MODEL), and
+[acknowledgements](ACKNOWLEDGEMENTS) describe the upstream terms. The Docker
+build downloads the model checkpoint from Apple.
 
 ## ✨ What is SHARP?
 
@@ -34,44 +32,21 @@ SHARP (Sharp Monocular View Synthesis) is an AI model from Apple Research that c
 
 ## 🚀 Quick Start
 
-### Docker (Recommended)
+### Docker
+
+From the repository root, build and run the fork on a host with NVIDIA Container
+Toolkit configured.
 
 ```bash
-# Pull and run (All-in-One, ~15GB with model)
-docker run -d --gpus all -p 8080:8080 --name sharp neosun/sharp:latest
-
-# Access Web UI
-open http://localhost:8080
-
-# API Documentation
-open http://localhost:8080/docs
+docker build -t sharp-local:dev .
+docker run -d --name sharp-dev --restart unless-stopped \
+  --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all \
+  -p 127.0.0.1:8080:8080 sharp-local:dev
 ```
 
-### Docker Compose
-
-```yaml
-version: '3.8'
-services:
-  sharp:
-    image: neosun/sharp:latest
-    container_name: sharp-service
-    ports:
-      - "8080:8080"
-    environment:
-      - GPU_IDLE_TIMEOUT=300
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
-    restart: unless-stopped
-```
-
-```bash
-docker-compose up -d
-```
+Open [SHARP](http://localhost:8080) or [API docs](http://localhost:8080/docs).
+For Compose, run `docker compose up --build -d`. Compose uses the local fork
+image tag and mounts the configured data directory. See [.env.example](.env.example).
 
 ## 📦 Features
 
@@ -87,11 +62,72 @@ This Docker image provides three interfaces:
 
 Access `http://localhost:8080` for the web interface:
 
-- Drag & drop image upload
-- Real-time 3D preview (looping video)
-- Download PLY and MP4 files
-- GPU status monitoring
-- Multi-language support (EN/中文)
+- Upload a photo, a batch of photos, or a folder containing photos and GIFs.
+  Save individual outputs, download a ZIP, or use direct folder downloads.
+- Render videos and GIFs with adjustable FPS, prediction resolution, and up to
+  24 frames per batch. When GPU memory runs low, SHARP retries with smaller batches.
+- Set stereo depth from 0% to 800% with 200% as the default. Stop a video or GIF
+  job to save the processed portion.
+- Open **Live Stereo** for camera or screen capture with crop, rotation, a
+  floating preview on supported browsers, and an FPS counter.
+- Compare watermarked depth settings with
+  `python3 scripts/stereo_depth_sweep.py photo.jpg --depths 100 300 900`.
+
+Web outputs are stored under `/tmp/sharp/output` and expire after 24 hours by
+default. Set `OUTPUT_RETENTION_SECONDS` to change that duration.
+
+### Save batches directly to Downloads
+
+In Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary
+Add-on**, and select `browser-extension/manifest.json`. The extension is removed
+when Firefox restarts, so reload it there for the next session.
+
+
+Load the `browser-extension` directory as an unpacked extension in Chrome or
+Chromium. Open the browser's Extensions page, enable **Developer mode**, click
+**Load unpacked**, and select that directory. After generating a batch in SHARP,
+open **SHARP Folder Downloads** from the browser toolbar and click
+**Enable Download folder button**. Then click **Download folder** in SHARP.
+Grant access once for your SHARP address. The button appears automatically with batch results on later visits. The browser queues individual files under
+`SharpExtracts/<folder name> - YYYY-MM-DD/` in its Downloads directory.
+
+### Live Stereo from another LAN device
+
+Browsers allow capture over HTTP on localhost. A different device needs a trusted
+HTTPS connection to the SHARP host. The capture picker uses the camera or screen
+of the device viewing the page. Screen sharing also depends on browser support.
+
+1. On Ubuntu, use `hostname -I` to find your LAN IP. Generate certificates with
+   `python3 scripts/prepare_lan_https.py 192.168.1.50`, replacing the example IP.
+2. Copy **only** `~/sharp-lan-https/sharp-lan-ca.crt` to the client device and install
+   it as a trusted root certificate. Keep both private keys on Ubuntu. On iOS and
+   iPadOS, also enable full trust for the certificate in
+   **Settings → General → About → Certificate Trust Settings**.
+3. Rebuild the image and recreate the container with the options below. Download
+   any files you want to keep before removing an existing temp-storage container.
+
+```bash
+docker build -t sharp-local:dev .
+docker stop sharp-dev
+docker rm sharp-dev
+docker run -d --name sharp-dev --restart unless-stopped \
+  --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all -p 8080:8080 \
+  -v "$HOME/sharp-lan-https/server:/run/sharp-tls:ro" \
+  -e SHARP_TLS_CERT=/run/sharp-tls/server.crt \
+  -e SHARP_TLS_KEY=/run/sharp-tls/server.key sharp-local:dev
+```
+
+Open `https://192.168.1.50:8080/live` from the client device using the same IP
+that you used to generate the certificate. With TLS configured this port uses
+HTTPS for both local and LAN access. If the host IP changes, rerun the certificate
+script with the new IP and restart the container. The existing trusted CA carries over.
+
+## ComfyUI
+
+Run SHARP as a ComfyUI workflow with the included custom nodes. The photo graph
+exports a Gaussian splat and a side-by-side stereo image, with optional orbit
+video and stereo depth comparisons. The video graph converts uploaded clips
+and GIFs frame by frame. [ComfyUI installation and workflows](comfyui/README.md)
 
 ## 📡 REST API
 
@@ -100,7 +136,10 @@ Access `http://localhost:8080` for the web interface:
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/health` | Health check |
-| POST | `/api/predict` | Generate 3D from image |
+| POST | `/api/predict` | Generate a scene, stereo image, depth comparison, or video job |
+| GET | `/api/video-jobs/{id}` | Poll video or GIF progress |
+| POST | `/api/video-jobs/{id}/stop` | Stop and save a partial result |
+| POST | `/api/live/frame` | Render one JPEG as live side-by-side stereo |
 | GET | `/api/files/{id}.ply` | Download PLY file |
 | GET | `/api/files/{id}.mp4` | Download video |
 | GET | `/api/gpu/status` | GPU status |

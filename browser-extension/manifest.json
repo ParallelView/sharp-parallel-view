@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "SHARP Folder Downloads",
+  "version": "1.2.0",
+  "description": "Save a completed SHARP photo batch directly to a Downloads subfolder.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "downloads",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Save SHARP batch to folder",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "service_worker": "background.js"
+  },
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
+}

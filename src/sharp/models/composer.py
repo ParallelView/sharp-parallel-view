@@ -161,24 +161,10 @@ class GaussianComposer(nn.Module):
             device=delta.device,
         )[None, :, None, None, None]
 
-        dtype = base_values.mean_x_ndc.dtype
-        device = base_values.mean_x_ndc.device
-        target_shape = (1, 3, 1, 1, 1)
-        mean_x_mask = torch.tensor([1.0, 0.0, 0.0], dtype=dtype, device=device).reshape(
-            target_shape
+        coordinates = torch.broadcast_tensors(
+            base_values.mean_x_ndc, base_values.mean_y_ndc, base_values.mean_inverse_z_ndc
         )
-        mean_y_mask = torch.tensor([0.0, 1.0, 0.0], dtype=dtype, device=device).reshape(
-            target_shape
-        )
-        mean_z_mask = torch.tensor([0.0, 0.0, 1.0], dtype=dtype, device=device).reshape(
-            target_shape
-        )
-
-        mean_vectors_ndc = (
-            base_values.mean_x_ndc.repeat(target_shape) * mean_x_mask
-            + base_values.mean_y_ndc.repeat(target_shape) * mean_y_mask
-            + base_values.mean_inverse_z_ndc.repeat(target_shape) * mean_z_mask
-        )
+        mean_vectors_ndc = torch.cat((coordinates[0], coordinates[1], coordinates[2]), dim=1)
 
         mean_vectors = self._mean_activation(mean_vectors_ndc, delta_factor * delta[:, :3])
         return mean_vectors
