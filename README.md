@@ -1,6 +1,6 @@
 [English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
 
-# SHARP Stereo Fork
+# sharp-parallel-view
 
 This fork adds side-by-side stereo photos, video, GIFs, and live camera and
 screen preview to Apple SHARP and the neosun100 web application.
