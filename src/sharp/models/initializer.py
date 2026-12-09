@@ -265,8 +265,8 @@ def _create_base_xy(
     yy = 2 * yy / image_height - 1.0
 
     xx, yy = torch.meshgrid(xx, yy, indexing="xy")
-    base_x_ndc = xx[None, None, None].repeat(batch_size, 1, num_layers, 1, 1)
-    base_y_ndc = yy[None, None, None].repeat(batch_size, 1, num_layers, 1, 1)
+    base_x_ndc = xx[None, None, None].expand(batch_size, 1, num_layers, -1, -1)
+    base_y_ndc = yy[None, None, None].expand(batch_size, 1, num_layers, -1, -1)
 
     return base_x_ndc, base_y_ndc
 

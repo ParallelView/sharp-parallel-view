@@ -43,6 +43,15 @@ class Gaussians3D(NamedTuple):
         )
 
 
+class GaussiansWithCovariances(NamedTuple):
+    """Render-ready Gaussians represented by full covariance matrices."""
+
+    mean_vectors: torch.Tensor
+    covariances: torch.Tensor
+    colors: torch.Tensor
+    opacities: torch.Tensor
+
+
 class SceneMetaData(NamedTuple):
     """Meta data about Gaussian scene."""
 
@@ -110,24 +119,30 @@ def apply_transform(gaussians: Gaussians3D, transform: torch.Tensor) -> Gaussian
 
     Note: This operation is not differentiable.
     """
-    transform_linear = transform[..., :3, :3]
-    transform_offset = transform[..., :3, 3]
-
-    mean_vectors = gaussians.mean_vectors @ transform_linear.T + transform_offset
-    covariance_matrices = compose_covariance_matrices(
-        gaussians.quaternions, gaussians.singular_values
-    )
-    covariance_matrices = (
-        transform_linear @ covariance_matrices @ transform_linear.transpose(-1, -2)
-    )
-    quaternions, singular_values = decompose_covariance_matrices(covariance_matrices)
+    transformed = transform_covariances(gaussians, transform)
+    quaternions, singular_values = decompose_covariance_matrices(transformed.covariances)
 
     return Gaussians3D(
-        mean_vectors=mean_vectors,
+        mean_vectors=transformed.mean_vectors,
         singular_values=singular_values,
         quaternions=quaternions,
         colors=gaussians.colors,
         opacities=gaussians.opacities,
+    )
+
+
+def transform_covariances(
+    gaussians: Gaussians3D, transform: torch.Tensor
+) -> GaussiansWithCovariances:
+    """Apply an affine transform and retain the full covariance on-device."""
+    linear = transform[..., :3, :3]
+    offset = transform[..., :3, 3]
+    covariances = compose_covariance_matrices(gaussians.quaternions, gaussians.singular_values)
+    return GaussiansWithCovariances(
+        gaussians.mean_vectors @ linear.T + offset,
+        linear @ covariances @ linear.transpose(-1, -2),
+        gaussians.colors,
+        gaussians.opacities,
     )
 
 
@@ -148,21 +163,18 @@ def decompose_covariance_matrices(
     device = covariance_matrices.device
     dtype = covariance_matrices.dtype
 
-    # We convert to fp64 to avoid numerical errors.
+    # Covariances are symmetric, so a symmetric eigensolver gives the principal
+    # axes without computing the two bases of a general SVD.
     covariance_matrices = covariance_matrices.detach().cpu().to(torch.float64)
-    rotations, singular_values_2, _ = torch.linalg.svd(covariance_matrices)
+    eigenvalues, rotations = torch.linalg.eigh(covariance_matrices)
+    # Match SVD's nonnegative magnitudes even for small negative roundoff.
+    singular_values_2, order = eigenvalues.abs().sort(dim=-1, descending=True)
+    rotations = rotations.gather(-1, order.unsqueeze(-2).expand_as(rotations))
 
-    # NOTE: in SVD, it is possible that U and VT are both reflections.
-    # We need to correct them.
-    batch_idx, gaussian_idx = torch.where(torch.linalg.det(rotations) < 0)
-    num_reflections = len(gaussian_idx)
-    if num_reflections > 0:
-        LOGGER.warning(
-            "Received %d reflection matrices from SVD. Flipping them to rotations.",
-            num_reflections,
-        )
-        # Flip the last column of reflection and make it a rotation.
-        rotations[batch_idx, gaussian_idx, :, -1] *= -1
+    # Quaternion conversion requires a right-handed basis.
+    first, second, last = rotations.unbind(dim=-1)
+    handedness = (torch.linalg.cross(first, second, dim=-1) * last).sum(dim=-1)
+    rotations[..., :, -1] = torch.where((handedness < 0).unsqueeze(-1), -last, last)
     quaternions = linalg.quaternions_from_rotation_matrices(rotations)
     quaternions = quaternions.to(dtype=dtype, device=device)
     singular_values = singular_values_2.sqrt().to(dtype=dtype, device=device)

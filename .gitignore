@@ -168,3 +168,8 @@ cython_debug/
 
 # 公众号文章（不上传到 GitHub）
 公众号文章*.md
+
+# Local HTTPS material
+sharp-lan-https/
+sharp-lan-ca.key
+server.key

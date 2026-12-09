@@ -71,6 +71,7 @@ class SlidingPyramidNetwork(BaseEncoder):
 
         self.grad_checkpointing = False
         self.use_patch_overlap = use_patch_overlap
+        self.pyramid_reduction = 1
 
         # Retrieve intermediate feature ids registered in create_monodepth_encoder.
         self.patch_intermediate_features_ids = patch_encoder.intermediate_features_ids
@@ -209,6 +210,15 @@ class SlidingPyramidNetwork(BaseEncoder):
         # Step 0: create a 3-level image pyramid.
         x0, x1, x2 = self._create_pyramid(x)
 
+        # The ViTs expect fixed-size inputs. In compact modes, resize pyramid
+        # levels smaller than a tile, then restore their spatial scale below.
+        middle_expansion = max(1, self.pyramid_reduction // 2)
+        low_expansion = self.pyramid_reduction
+        if middle_expansion > 1:
+            x1 = F.interpolate(x1, scale_factor=middle_expansion, mode="bilinear", align_corners=False)
+        if low_expansion > 1:
+            x2 = F.interpolate(x2, scale_factor=low_expansion, mode="bilinear", align_corners=False)
+
         if self.use_patch_overlap:
             # Step 1: split to create batched overlapped mini-images at the ViT
             # resolution.
@@ -229,7 +239,7 @@ class SlidingPyramidNetwork(BaseEncoder):
             # 1x1 # 384x384 at the lowest resolution (384x384).
             x2_patches = x2
             padding = 0
-        x0_tile_size = x0_patches.shape[0]
+        x0_patch_count = x0_patches.shape[0]
 
         # Concatenate all the sliding window patches and form a batch of size
         # (35=5x5+3x3+1x1) or (21=4x4+2x2+1x1).
@@ -255,7 +265,7 @@ class SlidingPyramidNetwork(BaseEncoder):
             patch_intermediate_features[self.patch_intermediate_features_ids[0]]  # type:ignore[index]
         )
         x_latent0_features = merge(
-            x_latent0_encodings[: batch_size * x0_tile_size],
+            x_latent0_encodings[:x0_patch_count],
             batch_size=batch_size,
             padding=padding,
         )
@@ -264,7 +274,7 @@ class SlidingPyramidNetwork(BaseEncoder):
             patch_intermediate_features[self.patch_intermediate_features_ids[1]]  # type:ignore[index]
         )
         x_latent1_features = merge(
-            x_latent1_encodings[: batch_size * x0_tile_size],
+            x_latent1_encodings[:x0_patch_count],
             batch_size=batch_size,
             padding=padding,
         )
@@ -287,6 +297,12 @@ class SlidingPyramidNetwork(BaseEncoder):
 
         # Apply the image encoder.
         x_lowres_features, image_intermediate_features = self.image_encoder(x2_patches)
+
+        if middle_expansion > 1:
+            x1_features = F.avg_pool2d(x1_features, middle_expansion)
+        if low_expansion > 1:
+            x2_features = F.avg_pool2d(x2_features, low_expansion)
+            x_lowres_features = F.avg_pool2d(x_lowres_features, low_expansion)
 
         # Upsample feature maps.
         x_latent0_features = checkpoint_wrapper(self, self.upsample_latent0, x_latent0_features)

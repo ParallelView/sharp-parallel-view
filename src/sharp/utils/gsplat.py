@@ -15,7 +15,7 @@ from torch import nn
 
 from sharp.utils import color_space as cs_utils
 from sharp.utils import io, vis
-from sharp.utils.gaussians import BackgroundColor, Gaussians3D
+from sharp.utils.gaussians import BackgroundColor, Gaussians3D, GaussiansWithCovariances
 
 
 class RenderingOutputs(NamedTuple):
@@ -71,7 +71,7 @@ class GSplatRenderer(nn.Module):
 
     def forward(
         self,
-        gaussians: Gaussians3D,
+        gaussians: Gaussians3D | GaussiansWithCovariances,
         extrinsics: torch.Tensor,
         intrinsics: torch.Tensor,
         image_width: int,
@@ -90,47 +90,13 @@ class GSplatRenderer(nn.Module):
         outputs_list: list[RenderingOutputs] = []
 
         for ib in range(batch_size):
-            colors, alphas, meta = gsplat.rendering.rasterization(
-                means=gaussians.mean_vectors[ib],
-                quats=gaussians.quaternions[ib],
-                scales=gaussians.singular_values[ib],
-                opacities=gaussians.opacities[ib],
-                colors=gaussians.colors[ib],
-                viewmats=extrinsics[ib : ib + 1],
-                Ks=intrinsics[ib : ib + 1, :3, :3],
-                width=image_width,
-                height=image_height,
-                render_mode="RGB+D",
-                rasterize_mode="classic",
-                absgrad=False,
-                packed=False,
-                eps2d=self.low_pass_filter_eps,
+            colors, alphas = self._rasterize_scene(
+                gaussians, ib, extrinsics[ib : ib + 1], intrinsics[ib : ib + 1],
+                image_width, image_height, "RGB+D",
             )
-
-            rendered_color = colors[..., 0:3].permute([0, 3, 1, 2])
-            rendered_depth_unnormalized = colors[..., 3:4].permute([0, 3, 1, 2])
-            rendered_alpha = alphas.permute([0, 3, 1, 2])
-
-            # Compose with background color.
-            rendered_color = self.compose_with_background(
-                rendered_color, rendered_alpha, self.background_color
-            )
-
-            # Colorspace conversion.
-            if self.color_space == "sRGB":
-                pass
-            elif self.color_space == "linearRGB":
-                rendered_color = cs_utils.linearRGB2sRGB(rendered_color)
-            else:
-                ValueError("Unsupported ColorSpace type.")
-
-            # splats: (B, N, 10)
-            cov2d = self._conics_to_covars2d(meta["conics"])
-            # Set the cov2d of invisible splats to 1 to avoid nan in condition number calculation..
-            splats_visible_mask = meta["depths"] > 1e-2
-            cov2d[~splats_visible_mask][..., 0, 0] = 1
-            cov2d[~splats_visible_mask][..., 1, 1] = 1
-            cov2d[~splats_visible_mask][..., 0, 1] = 0
+            rendered_alpha = alphas.permute(0, 3, 1, 2)
+            rendered_color = self._display_color(colors[..., :3], rendered_alpha)
+            rendered_depth_unnormalized = colors[..., 3:4].permute(0, 3, 1, 2)
 
             # Normalize the depth by alpha.
             rendered_depth = rendered_depth_unnormalized / torch.clip(rendered_alpha, min=1e-8)
@@ -147,6 +113,58 @@ class GSplatRenderer(nn.Module):
             depth=torch.cat([item.depth for item in outputs_list], dim=0).contiguous(),
             alpha=torch.cat([item.alpha for item in outputs_list], dim=0).contiguous(),
         )
+
+    def _rasterize_scene(
+        self, gaussians, index, extrinsics, intrinsics, width, height, render_mode
+    ):
+        if isinstance(gaussians, GaussiansWithCovariances):
+            geometry = {"quats": None, "scales": None, "covars": gaussians.covariances[index]}
+        else:
+            geometry = {"quats": gaussians.quaternions[index], "scales": gaussians.singular_values[index]}
+        colors, alphas, _ = gsplat.rendering.rasterization(
+            means=gaussians.mean_vectors[index],
+            opacities=gaussians.opacities[index],
+            colors=gaussians.colors[index],
+            viewmats=extrinsics,
+            Ks=intrinsics[:, :3, :3],
+            width=width,
+            height=height,
+            render_mode=render_mode,
+            rasterize_mode="classic",
+            absgrad=False,
+            packed=False,
+            eps2d=self.low_pass_filter_eps,
+            **geometry,
+        )
+        return colors, alphas
+
+    def _display_color(self, colors, alpha):
+        rgb = self.compose_with_background(colors.permute(0, 3, 1, 2), alpha, self.background_color)
+        if self.color_space == "linearRGB":
+            return cs_utils.linearRGB2sRGB(rgb)
+        return rgb
+
+    def render_color_views(self, gaussians, extrinsics, intrinsics, width, height):
+        """Render several cameras of one scene without a depth image."""
+        try:
+            return self._render_rgb(gaussians, extrinsics, intrinsics, width, height)
+        except torch.cuda.OutOfMemoryError:
+            if len(extrinsics) == 1:
+                raise
+
+        # Fall back to one eye at a time under memory pressure.
+        torch.cuda.empty_cache()
+        views = [
+            self._render_rgb(gaussians, extrinsics[eye : eye + 1], intrinsics[eye : eye + 1], width, height)
+            for eye in range(len(extrinsics))
+        ]
+        return torch.cat(views, dim=0)
+
+    def _render_rgb(self, gaussians, extrinsics, intrinsics, width, height):
+        colors, alphas = self._rasterize_scene(
+            gaussians, 0, extrinsics, intrinsics, width, height, "RGB"
+        )
+        return self._display_color(colors, alphas.permute(0, 3, 1, 2))
 
     @staticmethod
     def compose_with_background(
@@ -171,21 +189,3 @@ class GSplatRenderer(nn.Module):
             return rendered_rgb + (1.0 - rendered_alpha) * torch.rand_like(rendered_rgb)
         else:
             raise ValueError("Unsupported BackgroundColor type.")
-
-    @staticmethod
-    def _conics_to_covars2d(conics: torch.Tensor, eps=1e-8) -> torch.Tensor:
-        """Convert conics to covariance matrices."""
-        a = conics[..., 0]
-        b = conics[..., 1]
-        c = conics[..., 2]
-        # Reconstruct determinant.
-        det = 1 / (a * c - b**2 + eps)
-        det = det.clamp(min=eps)
-        # Reconstruct covars2d.
-        covars2d = torch.zeros(*conics.shape[:-1], 2, 2, device=conics.device)
-        covars2d[..., 1, 1] = a * det
-        covars2d[..., 0, 0] = c * det
-        covars2d[..., 0, 1] = -b * det
-        covars2d[..., 1, 0] = -b * det
-        covars2d = torch.nan_to_num(covars2d, nan=0.0, posinf=0.0, neginf=0.0)
-        return covars2d
