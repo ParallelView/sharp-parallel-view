@@ -1,9 +1,11 @@
 [English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
 
-# sharp-parallel-view
+# Sharp Parallel View
 
 This fork adds side-by-side stereo photos, video, GIFs, and live camera and
 screen preview to Apple SHARP and the neosun100 web application.
+
+It's a pretty significant upgrade and makes it possible to do real time 3D conversion on modern hardware.
 
 The [source license](LICENSE), [model license](LICENSE_MODEL), and
 [acknowledgements](ACKNOWLEDGEMENTS) describe the upstream terms. The Docker
