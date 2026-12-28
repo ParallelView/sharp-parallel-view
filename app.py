@@ -30,7 +30,7 @@ from sharp.pipeline import (
     predict_image, predict_images, render_novel_views, write_orbit_video, write_stereo_sweep,
 )
 from sharp.utils.gaussians import Gaussians3D, SceneMetaData, save_ply
-from sharp.video_processing import extract_video_frame, process_video
+from sharp.video_processing import VIDEO_EXTENSIONS, extract_video_frame, process_video
 
 logging.basicConfig(level=logging.INFO)
 LOGGER = logging.getLogger(__name__)
@@ -62,7 +62,6 @@ if OUTPUT_RETENTION_SECONDS <= 0:
     raise ValueError("OUTPUT_RETENTION_SECONDS must be a positive number of seconds.")
 WEB_RESULT_NAME = re.compile(r"[0-9a-f]{8}\.(?:ply|png|mp4|gif)")
 WEB_STAGING_NAME = re.compile(r"[0-9a-f]{8}\.(?:upload|partial)")
-VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".wmv", ".ogv", ".3gp", ".ts", ".m2ts", ".gif"}
 PREDICTION_LOCK = Lock()
 VIDEO_JOB_LOCK = Lock()
 LIVE_MAX_SIDE = 1280
@@ -416,10 +415,16 @@ def api_predict():
         in: formData
         type: number
         description: Optional legacy single-frame mode, in seconds
+      - name: output_format
+        in: formData
+        type: string
+        enum: [auto, mp4, gif]
+        default: auto
+        description: Video output format. Auto follows the input for GIFs and uses MP4 for other videos.
       - name: output_fps
         in: formData
         type: string
-        default: "12"
+        default: "20"
         description: Whole-video FPS (1–120 or source), capped at the source rate
       - name: batch_size
         in: formData
@@ -494,10 +499,16 @@ def api_predict():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
     task_id = uuid.uuid4().hex[:8]
-    if is_video and ("frame_time" not in request.form or "output_fps" in request.form):
+    if is_video and ("frame_time" not in request.form or "output_fps" in request.form
+                     or "output_format" in request.form):
         if not torch.cuda.is_available():
             return jsonify({"error": "Video rendering requires an NVIDIA CUDA GPU."}), 503
-        rate = request.form.get("output_fps", "12")
+        output_format = request.form.get("output_format", "auto")
+        if output_format not in {"auto", "mp4", "gif"}:
+            return jsonify({"error": "Choose Auto, MP4, or GIF for video output."}), 400
+        if output_format == "auto":
+            output_format = "gif" if is_gif else "mp4"
+        rate = request.form.get("output_fps", "20")
         legacy_batch = request.form.get("batch_frames", "false").lower() == "true"
         requested_batch_size = request.form.get("batch_size", "2" if legacy_batch else "1")
         if requested_batch_size not in {str(size) for size in range(1, 25)}:
@@ -526,7 +537,7 @@ def api_predict():
             Thread(
                 target=run_video_job,
                 args=(task_id, upload, fps, mode == "stereo", depth_strength, batch_size,
-                      gpu_fast_mode, prediction_mode, stop_event, "gif" if is_gif else "mp4"),
+                      gpu_fast_mode, prediction_mode, stop_event, output_format),
                 daemon=True,
             ).start()
         except Exception:
