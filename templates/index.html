@@ -110,18 +110,26 @@
                 <div class="panel">
                     <h3>📤 <span data-i18n="upload">Upload Image or Video</span></h3>
                     <div class="upload-zone" id="dropZone" onclick="if (!document.getElementById('fileInput').disabled) document.getElementById('fileInput').click()">
-                        <input type="file" id="fileInput" accept="image/*,video/*,.heic,.mov,.mkv,.avi,.m4v,.wmv,.mpg,.mpeg,.ogv,.3gp,.ts,.m2ts" multiple onchange="handleFiles(this.files); this.value = ''">
+                        <input type="file" id="fileInput" accept="image/*,video/*,.heic,.mov,.mkv,.avi,.m4v,.wmv,.mpg,.mpeg,.ogv,.3gp,.ts,.m2ts,.mts" multiple onchange="handleFiles(this.files); this.value = ''">
                         <p data-i18n="upload_hint">Click or drag an image or video here</p>
                     </div>
                     <input id="folderInput" type="file" webkitdirectory multiple hidden
                            onchange="handleFolder(this.files); this.value = ''">
                     <button id="folderButton" type="button" class="btn btn-secondary"
                             onclick="document.getElementById('folderInput').click()"
-                            data-i18n="select_folder">Select photo folder</button>
+                            data-i18n="select_folder">Select media folder</button>
                     <p class="frame-hint" id="selectionSummary" hidden></p>
                     <img id="previewImage" class="preview-img" alt="">
                     <video id="previewVideo" class="preview-img" controls muted playsinline preload="metadata"></video>
                     <div id="videoSettings" class="stereo-depth" hidden>
+                        <label for="videoOutputFormat">
+                            <span data-i18n="video_format">Output format</span>
+                            <select id="videoOutputFormat">
+                                <option value="auto" data-i18n="format_auto">Auto</option>
+                                <option value="mp4" data-i18n="format_mp4">MP4 (with audio)</option>
+                                <option value="gif" data-i18n="format_gif">GIF (optimized, silent)</option>
+                            </select>
+                        </label>
                         <label for="outputFps">
                             <span data-i18n="output_fps">Output FPS</span>
                             <select id="outputFps">
@@ -129,8 +137,9 @@
                                 <option value="60">60</option>
                                 <option value="30">30</option>
                                 <option value="24">24</option>
+                                <option value="20" selected>20</option>
                                 <option value="15">15</option>
-                                <option value="12" selected>12</option>
+                                <option value="12">12</option>
                                 <option value="8">8</option>
                                 <option value="6">6</option>
                                 <option value="3">3</option>
@@ -264,6 +273,10 @@
                 stereo_viewer: "Parallel-view Stereo",
                 download_stereo: "Download PNG",
                 output_fps: "Output FPS",
+                video_format: "Output format",
+                format_auto: "Auto",
+                format_mp4: "MP4 (with audio)",
+                format_gif: "GIF (optimized, silent)",
                 source_fps: "Source rate",
                 fps_hint: "Lower FPS renders fewer frames and keeps the clip near its original duration.",
                 generate_video: "Generate Video",
@@ -289,8 +302,8 @@
                 save_folder: "Save to folder",
                 saving_folder: "Saving files to {folder}…",
                 saved_folder: "Saved {count} of {total} files to {folder}.",
-                select_folder: "Select photo or GIF folder",
-                empty_folder: "No photos or GIFs found in this folder.",
+                select_folder: "Select media folder",
+                empty_folder: "No photos, videos, or GIFs found in this folder.",
                 video_selection: "Choose multiple photos or one video at a time."
             },
             "zh-CN": { 
@@ -314,6 +327,10 @@
                 stereo_viewer: "并排立体图",
                 download_stereo: "下载 PNG",
                 output_fps: "输出帧率",
+                video_format: "输出格式",
+                format_auto: "自动",
+                format_mp4: "MP4（含音频）",
+                format_gif: "GIF（优化、无声）",
                 source_fps: "原始帧率",
                 fps_hint: "降低帧率可以减少渲染帧数，视频时长基本保持不变。",
                 generate_video: "生成视频",
@@ -339,8 +356,8 @@
                 save_folder: "保存到文件夹",
                 saving_folder: "正在将文件保存到 {folder}…",
                 saved_folder: "已将 {count} / {total} 个文件保存到 {folder}。",
-                select_folder: "选择照片或 GIF 文件夹",
-                empty_folder: "此文件夹中没有照片或 GIF。",
+                select_folder: "选择媒体文件夹",
+                empty_folder: "此文件夹中没有照片、视频或 GIF。",
                 video_selection: "请选择多张照片或单个视频。"
             }
         };
@@ -350,8 +367,9 @@
         let selectedFolder = "";
         let selectedVideo = false;
         let inputPreviewUrl = null;
-        const videoExtension = /\.(mp4|mov|m4v|webm|mkv|avi|mpeg|mpg|wmv|ogv|3gp|ts|m2ts)$/i;
+        const videoExtension = /\.(mp4|mov|m4v|webm|mkv|avi|mpeg|mpg|wmv|ogv|3gp|ts|m2ts|mts)$/i;
         const isGif = file => file.type === 'image/gif' || /\.gif$/i.test(file.name);
+        const isVideoMedia = file => isGif(file) || file.type.startsWith('video/') || videoExtension.test(file.name);
 
         function updateOutputMode() {
             const stereo = document.getElementById('stereoToggle').checked;
@@ -417,7 +435,7 @@
         function handleFolder(files) {
             if (!files.length) return;
             const folder = files[0].webkitRelativePath.split('/')[0];
-            const media = Array.from(files).filter(file => isGif(file) ||
+            const media = Array.from(files).filter(file => isVideoMedia(file) ||
                 file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|tiff?|heic|heif|avif)$/i.test(file.name));
             if (!media.length) {
                 document.getElementById('statusText').textContent = i18n[currentLang].empty_folder;
@@ -429,7 +447,7 @@
         function handleFiles(files, folder = "") {
             const queue = Array.from(files);
             if (!queue.length || document.getElementById('fileInput').disabled) return;
-            const hasVideo = queue.some(file => isGif(file) || file.type.startsWith('video/') || videoExtension.test(file.name));
+            const hasVideo = queue.some(isVideoMedia);
             if (!folder && hasVideo && queue.length > 1) {
                 document.getElementById('statusText').textContent = i18n[currentLang].video_selection;
                 return;
@@ -449,7 +467,7 @@
             if (inputPreviewUrl) URL.revokeObjectURL(inputPreviewUrl);
 
             selectedVideo = hasVideo;
-            const useVideoPreview = !folder && selectedVideo && !isGif(file);
+            const useVideoPreview = isVideoMedia(file) && !isGif(file);
             inputPreviewUrl = URL.createObjectURL(file);
             (useVideoPreview ? video : img).src = inputPreviewUrl;
             img.style.display = useVideoPreview ? 'none' : 'block';
@@ -669,6 +687,7 @@
             const depth = document.getElementById('depthStrength');
             const preview = document.getElementById('previewVideo');
             const fps = document.getElementById('outputFps');
+            const videoFormat = document.getElementById('videoOutputFormat');
             const batch = document.getElementById('batchSize');
             const prediction = document.getElementById('predictionMode');
             const gpuFastMode = document.getElementById('gpuFastMode');
@@ -681,7 +700,7 @@
             const isStereo = toggle.checked;
 
             resetResult();
-            btn.disabled = input.disabled = toggle.disabled = depth.disabled = fps.disabled = true;
+            btn.disabled = input.disabled = toggle.disabled = depth.disabled = fps.disabled = videoFormat.disabled = true;
             batch.disabled = gpuFastMode.disabled = prediction.disabled = true;
             document.getElementById('folderButton').disabled = true;
             preview.pause();
@@ -698,6 +717,7 @@
             if (isStereo) formData.append('depth_strength', String(depth.valueAsNumber / 100));
             if (selectedVideo) {
                 formData.append('output_fps', fps.value);
+                formData.append('output_format', videoFormat.value);
                 formData.append('batch_size', batch.value);
                 formData.append('prediction_mode', prediction.value);
                 formData.append('gpu_fast_mode', String(gpuFastMode.checked));
@@ -743,7 +763,7 @@
                 stop.hidden = true;
                 stop.onclick = null;
                 stop.textContent = i18n[currentLang].stop_video;
-                btn.disabled = input.disabled = toggle.disabled = depth.disabled = fps.disabled = false;
+                btn.disabled = input.disabled = toggle.disabled = depth.disabled = fps.disabled = videoFormat.disabled = false;
                 batch.disabled = gpuFastMode.disabled = prediction.disabled = false;
             }
         }

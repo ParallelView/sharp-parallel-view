@@ -10,6 +10,10 @@ from fractions import Fraction
 from itertools import islice
 from pathlib import Path
 
+VIDEO_EXTENSIONS = {
+    ".3gp", ".avi", ".gif", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg",
+    ".m2ts", ".mts", ".ogv", ".ts", ".webm", ".wmv",
+}
 VIDEO_INPUT_OPTIONS = [
     "-protocol_whitelist", "file",
     "-format_whitelist", "mov,matroska,avi,asf,mpeg,mpegts,mpegvideo,ogg,gif",
@@ -36,7 +40,7 @@ def extract_video_frame(input_path: Path, output_path: Path, seconds: float):
         raise ValueError("No video frame at that time. Choose an earlier position.")
 
 
-def probe_video(path: Path, requested_fps: int | None):
+def probe_video(path: Path, requested_fps: int | None, *, gif_output=False, stereo=False):
     """Find display dimensions and a constant output rate."""
     try:
         result = subprocess.run(
@@ -55,7 +59,11 @@ def probe_video(path: Path, requested_fps: int | None):
             width, height = height, width
 
         # Keep either orientation within common NVENC H.264 limits, including SBS.
-        scale = min(1, 1920 / max(width, height))
+        if gif_output:
+            # Cap the final GIF dimensions, including both eye views for stereo.
+            scale = min(1, 960 / max(width * (2 if stereo else 1), height))
+        else:
+            scale = min(1, 1920 / max(width, height))
         width, height = (max(2, round(size * scale / 2) * 2) for size in (width, height))
 
         fps = next(
@@ -65,6 +73,8 @@ def probe_video(path: Path, requested_fps: int | None):
         )
         if requested_fps is not None:
             fps = min(fps, requested_fps)
+        if gif_output:
+            fps = min(fps, 20)
         duration = stream.get("duration", info.get("format", {}).get("duration"))
         duration = float(duration) if duration not in (None, "N/A") else 0
         estimated_frames = math.ceil(duration * fps) if math.isfinite(duration) and duration > 0 else None
@@ -110,7 +120,10 @@ def wait_for_encoder_start(encoder, errors, output_path):
 def process_video(input_path, output_path, requested_fps, stereo, render_batch, progress,
                   release_gpu_cache, get_batch_size, stop_requested, output_format="mp4"):
     """Render sampled frames into an animated GIF or an H.264 video with audio."""
-    width, height, fps, estimated_frames = probe_video(input_path, requested_fps)
+    gif_output = output_format == "gif"
+    width, height, fps, estimated_frames = probe_video(
+        input_path, requested_fps, gif_output=gif_output, stereo=stereo
+    )
     output_width = width * (2 if stereo else 1)
     ffmpeg = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1"]
     decode = [
@@ -123,13 +136,12 @@ def process_video(input_path, output_path, requested_fps, stereo, render_batch, 
         "-f", "rawvideo", "-pixel_format", "rgb24",
         "-video_size", f"{output_width}x{height}", "-framerate", str(fps), "-i", "pipe:0",
     ]
-    gif_output = output_format == "gif"
     encoder_name = "GIF encoder" if gif_output else "NVIDIA NVENC"
     if gif_output:
         encode = [
             *encode_input, "-filter_complex_threads", "1", "-filter_complex",
-            "split[frames][colors];[colors]palettegen=stats_mode=single[palette];"
-            "[frames][palette]paletteuse=new=1",
+            "split[frames][colors];[colors]palettegen=stats_mode=single:max_colors=128[palette];"
+            "[frames][palette]paletteuse=new=1:dither=bayer:bayer_scale=4:diff_mode=rectangle",
             "-c:v", "gif", "-loop", "0", "-f", "gif", str(output_path),
         ]
     else:

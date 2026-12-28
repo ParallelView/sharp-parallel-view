@@ -1,0 +1,138 @@
+{
+  "last_node_id": 3,
+  "last_link_id": 2,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "SHARPLoadModel",
+      "pos": [
+        20,
+        20
+      ],
+      "size": [
+        300,
+        66
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "SHARP_MODEL",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SHARPLoadModel"
+      },
+      "widgets_values": [
+        "Download Apple's SHARP checkpoint"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "SHARPLoadVideo",
+      "pos": [
+        20,
+        135
+      ],
+      "size": [
+        300,
+        100
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "video_file",
+          "type": "SHARP_VIDEO_FILE",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SHARPLoadVideo"
+      },
+      "widgets_values": [
+        ""
+      ]
+    },
+    {
+      "id": 3,
+      "type": "SHARPConvertVideo",
+      "pos": [
+        385,
+        50
+      ],
+      "size": [
+        360,
+        300
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "SHARP_MODEL",
+          "link": 1
+        },
+        {
+          "name": "video_file",
+          "type": "SHARP_VIDEO_FILE",
+          "link": 2
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SHARPConvertVideo"
+      },
+      "widgets_values": [
+        "side-by-side stereo",
+        2.0,
+        12,
+        "standard",
+        1,
+        false,
+        "SHARP/converted"
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      3,
+      0,
+      "SHARP_MODEL"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      1,
+      "SHARP_VIDEO_FILE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        45,
+        70
+      ]
+    }
+  },
+  "version": 0.4
+}
